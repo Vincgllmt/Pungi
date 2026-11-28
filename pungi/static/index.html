@@ -76,6 +76,17 @@
   #dupes .mem input { width: 16px; height: 16px; margin: 0 auto; accent-color: var(--danger); }
   #dupes .keep { font-size: 12px; font-weight: 600; color: var(--accent); }
   #dupes .opt { padding: 0 16px 12px; }
+  #albums .job-head { grid-template-columns: 1fr; }
+  #albums .opt { padding: 0 16px 12px; }
+  #albums select { font: inherit; font-size: 13px; color: var(--text); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 3px 6px; }
+  #albums .alb { display: block; padding: 0; }
+  #albums .alb-head { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center; padding: 10px 16px; }
+  #albums .alb-head .thumb { width: 48px; height: 48px; }
+  #albums .mem { display: grid; grid-template-columns: 28px 34px 1fr; gap: 10px; align-items: center;
+    padding: 4px 16px; cursor: pointer; }
+  #albums .mem:last-child { padding-bottom: 12px; }
+  #albums .mem input { width: 16px; height: 16px; margin: 0 auto; accent-color: var(--accent); }
   details { border-top: 1px solid var(--border); }
   summary { padding: 10px 16px; cursor: pointer; color: var(--muted); font-size: 14px; }
   details ol { border-top: 0; }
@@ -192,6 +203,29 @@
     </div>
     <div class="error dup-error" hidden></div>
     <ol class="groups" hidden></ol>
+    <details class="others" hidden><summary></summary><ol></ol></details>
+  </article>
+  <article class="job" id="albums">
+    <div class="job-head">
+      <div>
+        <div class="kind">Bibliothèque</div>
+        <h2>Albums incomplets</h2>
+        <div class="sub">Regroupe les MP3 par album (tags album et artiste de l'album), retrouve chaque album sur
+          Deezer et liste les titres qui manquent. Les titres cochés sont téléchargés à côté des autres, avec le même
+          nom d'album. Un titre déjà présent ailleurs dans le dossier est décoché. <span class="root"></span></div>
+        <div class="bar" hidden><i></i></div>
+      </div>
+    </div>
+    <label class="all opt">Albums dont au moins
+      <select class="min"><option value="1">1 titre est présent (plus long)</option>
+        <option value="2" selected>2 titres sont présents</option><option value="3">3 titres sont présents</option>
+        <option value="5">5 titres sont présents</option></select></label>
+    <div class="actions">
+      <span class="stat"></span>
+      <button class="btn ghost small scan">Scanner</button>
+    </div>
+    <div class="error alb-error" hidden></div>
+    <ol class="list" hidden></ol>
     <details class="others" hidden><summary></summary><ol></ol></details>
   </article>
   <section id="jobs"></section>
@@ -766,6 +800,126 @@ function renderDupes(s) {
 fetch("/api/duplicates?groups=true").then(r => r.json()).then(s => {
   renderDupes(s);
   if (s.status === "scanning" || s.status === "moving") dupTick();
+});
+
+// ------------------------------------------------------------------ albums incomplets
+const alb = $("#albums");
+let albPoll = null;
+
+function albError(msg) {
+  $(".alb-error", alb).textContent = msg || "";
+  $(".alb-error", alb).hidden = !msg;
+}
+
+try { $(".min", alb).value = localStorage.getItem("pungi.albMin") || "2"; } catch {}
+$(".min", alb).addEventListener("change", e => { try { localStorage.setItem("pungi.albMin", e.target.value); } catch {} });
+
+$(".scan", alb).addEventListener("click", async () => {
+  albError();
+  const r = await fetch("/api/albums/scan", { method: "POST", headers: { "Content-Type": "application/json" },
+                                              body: JSON.stringify({ min_present: Number($(".min", alb).value) }) });
+  const data = await r.json();
+  if (!r.ok) albError(data.detail || "Erreur inconnue");
+  else renderAlbums(data);
+  albTick();
+});
+
+function albTick() {
+  clearTimeout(albPoll);
+  albPoll = setTimeout(async () => {
+    const state = await (await fetch("/api/albums")).json();
+    if (state.status === "scanning") { renderAlbums(state); albTick(); }
+    else renderAlbums(await (await fetch("/api/albums?albums=true")).json());
+  }, 600);
+}
+
+function updateComplete(li) {
+  const btn = $(".complete", li);
+  if (!btn) return;
+  const n = li.querySelectorAll("input:checked").length;
+  btn.textContent = `Compléter (${n})`;
+  btn.disabled = n === 0;
+}
+
+$(".list", alb).addEventListener("change", e => { const li = e.target.closest(".alb"); if (li) updateComplete(li); });
+$(".list", alb).addEventListener("click", async e => {
+  const btn = e.target.closest(".complete");
+  if (!btn || btn.disabled) return;
+  const li = btn.closest(".alb");
+  const tracks = [...li.querySelectorAll("input:checked")].map(i => Number(i.value));
+  btn.disabled = true; btn.textContent = "…";
+  albError();
+  try {
+    const r = await fetch("/api/albums/complete", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                    body: JSON.stringify({ album: li.dataset.key, tracks }) });
+    const job = await r.json();
+    if (!r.ok) throw new Error(job.detail || "Erreur inconnue");
+    render(job); poll(job.id);
+    btn.outerHTML = `<span class="ok">Ajouté ✓</span>`;
+    li.querySelectorAll("input").forEach(i => { i.disabled = true; });
+  } catch (err) {
+    albError(err.message);
+    updateComplete(li);
+  }
+});
+
+function renderAlbums(s) {
+  const busy = s.status === "scanning";
+  $(".root", alb).textContent = `Dossier : ${s.root}`;
+  $(".bar", alb).hidden = !busy;
+  $(".bar > i", alb).style.width = (s.total ? s.done / s.total * 100 : 0).toFixed(1) + "%";
+  $(".scan", alb).disabled = busy;
+  $(".scan", alb).textContent = s.status === "idle" ? "Scanner" : "Relancer le scan";
+  if (s.error) albError(s.error);
+
+  if (busy) {
+    $(".stat", alb).textContent = `${s.phase === "deezer" ? "Recherche sur Deezer" : "Lecture des fichiers"} : ${s.done}/${s.total}`;
+    return;
+  }
+  if (s.status === "idle" || !s.albums) { $(".stat", alb).textContent = ""; return; }
+
+  const c = s.counts || {};
+  const todo = s.albums.filter(a => a.status === "incomplete" || a.status === "queued");
+  const parts = [`${s.albums.length} album(s)`, `${todo.length} incomplet(s)`];
+  if (c.complete) parts.push(`${c.complete} complet(s)`);
+  if (c.unmatched || c.error) parts.push(`${(c.unmatched || 0) + (c.error || 0)} non trouvé(s)`);
+  $(".stat", alb).textContent = parts.join(" · ");
+
+  const ol = $(".list", alb);
+  ol.hidden = !todo.length;
+  ol.innerHTML = todo.map(a => {
+    const m = a.match || {};
+    const queued = a.status === "queued";
+    const discs = a.tracks.some(t => t.disc > 1);
+    const rows = a.tracks.filter(t => !t.present).map(t => `<label class="mem">
+        <input type="checkbox" value="${t.id}" ${t.elsewhere || queued ? "" : "checked"} ${queued ? "disabled" : ""}>
+        <span class="n">${discs ? `${t.disc}-` : ""}${t.position ?? ""}</span>
+        <div class="t"><b>${esc(t.title)}</b><span>${esc([t.artist, dur(t.duration * 1000)].filter(Boolean).join(" · "))}</span>
+          ${t.elsewhere ? `<span title="${esc(t.elsewhere)}">Déjà présent : ${esc(t.elsewhere)}</span>` : ""}</div></label>`).join("");
+    const deezerName = m.title && m.title !== a.album ? ` · Deezer : ${m.title}` : "";
+    return `<li class="alb" data-key="${esc(a.key)}">
+      <div class="alb-head">
+        <a href="${esc(m.link || "#")}" target="_blank" rel="noopener" title="Voir sur Deezer">
+          <img class="thumb" alt="" ${m.cover ? `src="${esc(m.cover)}"` : ""}></a>
+        <div class="t"><b>${esc(a.album)} — ${esc(a.artist)}</b>
+          <span>${esc(`${a.tracks.length - a.missing}/${a.tracks.length} titres${m.year ? " · " + m.year : ""}${deezerName}`)}</span>
+          <span title="Dossier de destination">→ ${esc(a.folder || "(racine)")}</span></div>
+        ${queued ? `<span class="ok">Ajouté ✓</span>` : `<button class="btn small complete">Compléter</button>`}
+      </div>${rows}</li>`;
+  }).join("");
+  ol.querySelectorAll(".alb").forEach(updateComplete);
+
+  const others = s.albums.filter(a => a.status === "unmatched" || a.status === "error");
+  const det = $(".others", alb);
+  det.hidden = !others.length;
+  $("summary", det).textContent = `${others.length} album(s) non trouvé(s) sur Deezer`;
+  $("ol", det).innerHTML = others.map(a => `<li><div class="t"><b>${esc(a.album)} — ${esc(a.artist)}</b>
+    <span>${a.present} fichier(s)</span><span class="err">${esc(a.error)}</span></div></li>`).join("");
+}
+
+fetch("/api/albums?albums=true").then(r => r.json()).then(s => {
+  renderAlbums(s);
+  if (s.status === "scanning") albTick();
 });
 
 fetch("/api/library?items=true").then(r => r.json()).then(s => {

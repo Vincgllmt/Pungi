@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import deezer, spotify_data
+from .albums import Albums
 from .deezer import DeezerError
 from .duplicates import Duplicates
 from .jobs import DOWNLOAD_DIR, Job, JobManager
@@ -20,6 +21,7 @@ app = FastAPI(title="Pungi")
 manager = JobManager()
 library = Library(DOWNLOAD_DIR)
 duplicates = Duplicates(DOWNLOAD_DIR)
+albums = Albums(DOWNLOAD_DIR)
 export: spotify_data.Export | None = None  # dernier export Spotify importé
 
 
@@ -29,6 +31,15 @@ class JobRequest(BaseModel):
 
 class ApplyRequest(BaseModel):
     paths: list[str]
+
+
+class AlbumScanRequest(BaseModel):
+    min_present: int = 2
+
+
+class CompleteRequest(BaseModel):
+    album: str
+    tracks: list[int]
 
 
 class ImportJobsRequest(BaseModel):
@@ -45,7 +56,8 @@ def _job(job_id: str) -> Job:
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    # no-cache : la fenêtre (WebView2) revalide toujours la page, sinon elle peut garder une ancienne version.
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/api/jobs")
@@ -163,6 +175,31 @@ def move_duplicates(req: ApplyRequest):
     except Busy as exc:
         raise HTTPException(409, str(exc))
     return duplicates.to_dict()
+
+
+@app.get("/api/albums")
+def get_albums(albums_: bool = Query(False, alias="albums")):
+    return albums.to_dict(albums_)
+
+
+@app.post("/api/albums/scan")
+def scan_albums(req: AlbumScanRequest):
+    try:
+        albums.scan(req.min_present)
+    except Busy as exc:
+        raise HTTPException(409, str(exc))
+    return albums.to_dict()
+
+
+@app.post("/api/albums/complete")
+def complete_album(req: CompleteRequest):
+    try:
+        album, collection, folder = albums.collection(req.album, req.tracks)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(400, str(exc).strip("'"))
+    job = manager.add(f"deezer:album:{collection.spotify_id}", collection, folder=folder, numbered=album.numbered)
+    album.status, album.job = "queued", job.id
+    return job.to_dict()
 
 
 @app.get("/api/import")

@@ -49,7 +49,7 @@ class File:
 
     @property
     def key(self) -> str:
-        return _norm(_EDITION_RE.sub(" ", self.title))
+        return title_key(self.title)
 
     @property
     def album_key(self) -> tuple[str, str]:
@@ -66,6 +66,34 @@ class File:
                 "year": self.year, "single": self.single, "compilation": self.compilation, "cover": self.cover,
                 "duration": round(self.length), "bitrate": self.bitrate // 1000, "size": self.size,
                 "status": self.status, "error": self.error}
+
+
+def title_key(title: str) -> str:
+    return _norm(_EDITION_RE.sub(" ", title))
+
+
+def read_file(f: File) -> None:
+    """Remplit `f` depuis ses tags (titre et artiste repris du nom du fichier à défaut)."""
+    audio = MP3(f.path)
+    tags = audio.tags if audio.tags is not None else ID3()
+    f.length, f.bitrate = audio.info.length, audio.info.bitrate
+    f.title = _text(tags, "TIT2")
+    artist = tags.get("TPE1")
+    f.artists = [str(a) for a in artist.text if str(a).strip()] if artist else []
+    if not f.title or not f.artists:  # repli sur le nom « NN - Artiste - Titre.mp3 »
+        m = _FILENAME_RE.match(f.path.stem)
+        if m:
+            f.artists = f.artists or [m.group(1).strip()]
+            f.title = f.title or m.group(2).strip()
+    f.title = f.title or f.path.stem
+    f.album, f.album_artist = _text(tags, "TALB"), _text(tags, "TPE2")
+    f.year = _text(tags, "TDRC")[:4]
+    trck = _text(tags, "TRCK")
+    f.track_total = trck.split("/", 1)[1].strip() if "/" in trck else ""
+    f.compilation = _text(tags, "TCMP") == "1" or _norm(f.album_artist) in _VARIOUS
+    f.cover = bool(tags.getall("APIC"))
+    f.filled = sum(bool(_text(tags, fr)) for fr in ("TALB", "TPE2", "TRCK", "TDRC", "TCON"))
+    f.size = f.path.stat().st_size
 
 
 def _artists(f: File) -> set[str]:
@@ -115,7 +143,7 @@ class Duplicates(Task):
 
         def work(f: File) -> None:
             try:
-                self._read(f)
+                read_file(f)
             except Exception as exc:
                 f.status, f.error = "error", str(exc)[:200] or type(exc).__name__
             self._tick()
@@ -141,28 +169,6 @@ class Duplicates(Task):
                     clusters.append([f])
             groups += [sorted(c, key=self._score, reverse=True) for c in clusters if len(c) > 1]
         self.groups = sorted(groups, key=lambda g: (_norm(g[0].artists[0]) if g[0].artists else "", g[0].key))
-
-    def _read(self, f: File) -> None:
-        audio = MP3(f.path)
-        tags = audio.tags if audio.tags is not None else ID3()
-        f.length, f.bitrate = audio.info.length, audio.info.bitrate
-        f.title = _text(tags, "TIT2")
-        artist = tags.get("TPE1")
-        f.artists = [str(a) for a in artist.text if str(a).strip()] if artist else []
-        if not f.title or not f.artists:  # repli sur le nom « NN - Artiste - Titre.mp3 »
-            m = _FILENAME_RE.match(f.path.stem)
-            if m:
-                f.artists = f.artists or [m.group(1).strip()]
-                f.title = f.title or m.group(2).strip()
-        f.title = f.title or f.path.stem
-        f.album, f.album_artist = _text(tags, "TALB"), _text(tags, "TPE2")
-        f.year = _text(tags, "TDRC")[:4]
-        trck = _text(tags, "TRCK")
-        f.track_total = trck.split("/", 1)[1].strip() if "/" in trck else ""
-        f.compilation = _text(tags, "TCMP") == "1" or _norm(f.album_artist) in _VARIOUS
-        f.cover = bool(tags.getall("APIC"))
-        f.filled = sum(bool(_text(tags, fr)) for fr in ("TALB", "TPE2", "TRCK", "TDRC", "TCON"))
-        f.size = f.path.stat().st_size
 
     def _score(self, f: File) -> tuple:
         """Du meilleur au moins bon : album plutôt que single, hors compilation, album le plus

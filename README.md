@@ -90,6 +90,16 @@ La carte **Doublons** repère les MP3 d'un même titre : titre identique (mentio
 - Un single est un fichier sans album, dont l'album porte le nom du titre, contient « Single » ou est noté piste 1/1. L'option « Compter comme doublon un single présent dans un album » (activée par défaut) peut être décochée pour ne pas les signaler.
 - Rien n'est supprimé : les fichiers écartés sont déplacés dans `.doublons/` (même arborescence) à la racine du dossier, ignoré par les scans. Les dossiers devenus vides sont supprimés. Au moins un exemplaire de chaque titre reste toujours en place.
 
+## Albums incomplets
+
+La carte **Albums incomplets** regroupe les MP3 par album (tags album et artiste de l'album ; un titre en featuring sans artiste de l'album rejoint le bon groupe), retrouve chaque album sur Deezer et liste les titres qui manquent.
+
+- Par défaut, seuls les albums dont **au moins 2 titres** sont présents sont examinés (réglable : 1, 2, 3 ou 5). À 1, chaque titre liké isolé devient un album à vérifier : le scan est bien plus long.
+- Quand Deezer a plusieurs éditions (standard, deluxe, single homonyme…), Pungi garde celle qui contient le plus de fichiers du dossier, au nom identique de préférence, puis la plus courte.
+- Un titre manquant déjà présent **ailleurs** dans le dossier (même titre et même artiste, hors live, remix, reprise…) est signalé et décoché par défaut.
+- « Compléter » télécharge les titres cochés **à côté des fichiers existants** si leur dossier ne contient que cet album (numérotés seulement si les autres le sont), sinon dans un dossier au nom de l'album. Les tags album et artiste de l'album reprennent ceux des fichiers existants, pour que les lecteurs regroupent tout.
+- Le scan ne modifie rien ; les albums introuvables sur Deezer sont listés à part.
+
 ## Limites
 
 | Sans clés API | Avec clés API |
@@ -112,6 +122,7 @@ pungi/
   jobs.py        file de téléchargements parallèles, ZIP
   library.py     scan de la bibliothèque et complétion des tags via Deezer
   duplicates.py  détection des doublons et mise de côté dans .doublons/
+  albums.py      albums incomplets : titres manquants d'après Deezer
   app.py         API HTTP (FastAPI)
   static/        interface web
 ```

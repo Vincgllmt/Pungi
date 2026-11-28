@@ -41,6 +41,7 @@ class Job:
     tracks: list[TrackState] = field(default_factory=list)
     zip_lock: threading.Lock = field(default_factory=threading.Lock)
     imported: bool = False  # pistes de l'export Spotify : titres déjà présents ignorés
+    numbered: bool = True  # nom des fichiers préfixé par le numéro de piste
     cancelled: bool = False
 
     @property
@@ -132,10 +133,13 @@ class JobManager:
             raise spotify.SpotifyError("Aucune piste trouvée.")
         return self.add(url, collection)
 
-    def add(self, url: str, collection: spotify.Collection, imported: bool = False) -> Job:
-        folder = DOWNLOAD_DIR if collection.kind == "track" else DOWNLOAD_DIR / safe_name(collection.name)
+    def add(self, url: str, collection: spotify.Collection, imported: bool = False,
+            folder: Path | None = None, numbered: bool | None = None) -> Job:
+        if folder is None:
+            folder = DOWNLOAD_DIR if collection.kind == "track" else DOWNLOAD_DIR / safe_name(collection.name)
         job = Job(uuid.uuid4().hex[:12], url, collection, folder,
-                  [TrackState(t) for t in collection.tracks], imported=imported)
+                  [TrackState(t) for t in collection.tracks], imported=imported,
+                  numbered=not imported if numbered is None else numbered)
         self.jobs[job.id] = job
         for state in job.tracks:
             self.pool.submit(self._run, job, state)
@@ -177,7 +181,7 @@ class JobManager:
                     pass
             state.attempts += 1
             state.file, state.source = self.downloader.download(
-                state.track, job.folder, progress, numbered=not job.imported)
+                state.track, job.folder, progress, numbered=job.numbered)
             if job.imported:
                 self.owned.add(state.track, state.file)
         except Exception as exc:
